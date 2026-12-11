@@ -220,13 +220,16 @@ private class SecureCredentialStore(context: Context) {
         } catch (_: Exception) { }
     }
 
-    @Synchronized fun get(name: String): String = try {
-        val packed = Base64.decode(prefs.getString(name, null) ?: return "", Base64.NO_WRAP)
-        if (packed.size <= 12) return ""
-        val cipher = Cipher.getInstance(transformation)
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, packed.copyOfRange(0, 12)))
-        String(cipher.doFinal(packed.copyOfRange(12, packed.size)), Charsets.UTF_8)
-    } catch (_: Exception) { "" }
+    @Synchronized fun get(name: String): String {
+        return try {
+            val encoded = prefs.getString(name, null) ?: return ""
+            val packed = Base64.decode(encoded, Base64.NO_WRAP)
+            if (packed.size <= 12) return ""
+            val cipher = Cipher.getInstance(transformation)
+            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, packed.copyOfRange(0, 12)))
+            String(cipher.doFinal(packed.copyOfRange(12, packed.size)), Charsets.UTF_8)
+        } catch (_: Exception) { "" }
+    }
 
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
