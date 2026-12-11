@@ -34,6 +34,8 @@ class MainActivity : Activity() {
     private lateinit var errorView: TextView
     private val ermUrl = "https://erm.teknosin.com.tr/smartClick/Logon.faces"
     private val credentialStore by lazy { SecureCredentialStore(this) }
+    private lateinit var updater: AppUpdater
+    private lateinit var updateButton: TextView
 
     inner class LoginBridge {
         @JavascriptInterface fun getSavedUsername(): String = credentialStore.get("username")
@@ -52,6 +54,7 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.BLACK
 
         val root = FrameLayout(this)
+        updater = AppUpdater(this, 1)
         webView = WebView(this)
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
@@ -76,7 +79,25 @@ class MainActivity : Activity() {
         root.addView(errorView, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
+        updateButton = TextView(this).apply {
+            text = "Güncellemeleri kontrol et"
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.rgb(17, 34, 58))
+            setPadding(16, 12, 16, 12)
+            setOnClickListener { updater.check(true) { checking ->
+                text = if (checking) "Kontrol ediliyor…" else "Güncellemeleri kontrol et"
+            } }
+        }
+        root.addView(updateButton, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        ))
         setContentView(root)
+        updater.check(false) { checking ->
+            updateButton.text = if (checking) "Kontrol ediliyor…" else "Güncellemeleri kontrol et"
+        }
 
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
@@ -197,6 +218,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (::updater.isInitialized) updater.close()
         if (::webView.isInitialized) {
             webView.stopLoading()
             webView.destroy()
