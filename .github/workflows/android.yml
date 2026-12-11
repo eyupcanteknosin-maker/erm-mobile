@@ -25,10 +25,20 @@ jobs:
         with:
           name: ERM-Mobile-debug
           path: app/build/outputs/apk/debug/app-debug.apk
-      - name: Publish APK release
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Publish or refresh GitHub release
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [[ "${GITHUB_REF}" == "refs/heads/main" ]]; then
+            TAG="v2.0.0"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
           cp app/build/outputs/apk/debug/app-debug.apk ERM-Mobile.apk
-          gh release create "${GITHUB_REF_NAME}" ERM-Mobile.apk --title "ERM Mobile ${GITHUB_REF_NAME}" --notes "ERM Mobile güncellemesi"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" ERM-Mobile.apk --clobber
+          else
+            gh release create "$TAG" ERM-Mobile.apk --title "ERM Mobile $TAG" --notes "ERM Mobile Android sürümü."
+          fi
+          gh release edit "$TAG" --latest
