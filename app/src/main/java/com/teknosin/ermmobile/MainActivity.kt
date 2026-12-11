@@ -6,6 +6,13 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.util.Base64
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -26,6 +33,18 @@ class MainActivity : Activity() {
     private lateinit var progress: ProgressBar
     private lateinit var errorView: TextView
     private val ermUrl = "https://erm.teknosin.com.tr/smartClick/Logon.faces"
+    private val credentialStore by lazy { SecureCredentialStore(this) }
+
+    inner class LoginBridge {
+        @JavascriptInterface fun getSavedUsername(): String = credentialStore.get("username")
+        @JavascriptInterface fun getSavedPassword(): String = credentialStore.get("password")
+        @JavascriptInterface fun saveLogin(username: String, password: String) {
+            if (username.isNotBlank() && password.isNotBlank()) {
+                credentialStore.put("username", username)
+                credentialStore.put("password", password)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -76,6 +95,7 @@ class MainActivity : Activity() {
             allowContentAccess = false
             userAgentString = userAgentString + " ERMMobile/1.0"
         }
+        webView.addJavascriptInterface(LoginBridge(), "ERMRemember")
         webView.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 progress.progress = newProgress
@@ -90,6 +110,9 @@ class MainActivity : Activity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 CookieManager.getInstance().flush()
                 progress.visibility = View.GONE
+                if (url?.startsWith("https://erm.teknosin.com.tr/") == true) {
+                    webView.evaluateJavascript(rememberLoginScript, null)
+                }
             }
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                 if (request?.isForMainFrame == true) {
@@ -105,6 +128,45 @@ class MainActivity : Activity() {
 
         if (savedInstanceState != null) webView.restoreState(savedInstanceState) else loadErm()
     }
+
+
+    private val rememberLoginScript = """
+        (function() {
+          if (window.__ermRememberInstalled) return;
+          window.__ermRememberInstalled = true;
+          function fields() {
+            var pass = document.querySelector('input[type="password"]');
+            if (!pass) return null;
+            var candidates = Array.from(document.querySelectorAll('input:not([type]),input[type="text"],input[type="email"],input[type="tel"]'))
+              .filter(function(el) { return !el.disabled && el.offsetParent !== null &&
+                !/search|filter|captcha/i.test((el.name||'')+' '+(el.id||'')+' '+(el.placeholder||'')); });
+            var user = candidates.find(function(el) {
+              return /user|login|kullanici|kullanıcı|username|j_username|email/i.test((el.name||'')+' '+(el.id||'')+' '+(el.autocomplete||''));
+            }) || candidates.find(function(el) { return el.form === pass.form; }) || candidates[0];
+            return user ? {user:user, pass:pass} : null;
+          }
+          function fill() {
+            try {
+              var f = fields();
+              if (!f || !window.ERMRemember) return false;
+              var u = window.ERMRemember.getSavedUsername(), p = window.ERMRemember.getSavedPassword();
+              if (u && !f.user.value) { f.user.value=u; f.user.dispatchEvent(new Event('input',{bubbles:true})); f.user.dispatchEvent(new Event('change',{bubbles:true})); }
+              if (p && !f.pass.value) { f.pass.value=p; f.pass.dispatchEvent(new Event('input',{bubbles:true})); f.pass.dispatchEvent(new Event('change',{bubbles:true})); }
+              return true;
+            } catch(e) { return false; }
+          }
+          function save() {
+            try { var f=fields(); if(f && f.user.value && f.pass.value) window.ERMRemember.saveLogin(f.user.value,f.pass.value); } catch(e) {}
+          }
+          document.addEventListener('submit',save,true);
+          document.addEventListener('click',function(e) {
+            var b=e.target && e.target.closest ? e.target.closest('button,input[type="submit"],input[type="button"]') : null;
+            if(b) setTimeout(save,0);
+          },true);
+          if(!fill()) { var n=0, t=setInterval(function(){ n++; if(fill() || n>=20) clearInterval(t); },400); }
+          if(window.MutationObserver) new MutationObserver(fill).observe(document.documentElement,{childList:true,subtree:true});
+        })();
+    """.trimIndent()
 
     private fun loadErm() {
         errorView.visibility = View.GONE
@@ -140,5 +202,42 @@ class MainActivity : Activity() {
             webView.destroy()
         }
         super.onDestroy()
+    }
+}
+
+
+private class SecureCredentialStore(context: Context) {
+    private val prefs = context.getSharedPreferences("erm_secure_login", Context.MODE_PRIVATE)
+    private val alias = "ERM_MOBILE_LOGIN_AES_KEY"
+    private val transformation = "AES/GCM/NoPadding"
+
+    @Synchronized fun put(name: String, value: String) {
+        try {
+            val cipher = Cipher.getInstance(transformation)
+            cipher.init(Cipher.ENCRYPT_MODE, key())
+            val packed = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+            prefs.edit().putString(name, Base64.encodeToString(packed, Base64.NO_WRAP)).apply()
+        } catch (_: Exception) { }
+    }
+
+    @Synchronized fun get(name: String): String = try {
+        val packed = Base64.decode(prefs.getString(name, null) ?: return "", Base64.NO_WRAP)
+        if (packed.size <= 12) return ""
+        val cipher = Cipher.getInstance(transformation)
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, packed.copyOfRange(0, 12)))
+        String(cipher.doFinal(packed.copyOfRange(12, packed.size)), Charsets.UTF_8)
+    } catch (_: Exception) { "" }
+
+    private fun key(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(alias, null) as? SecretKey)?.let { return it }
+        val gen = KeyGenerator.getInstance("AES", "AndroidKeyStore")
+        gen.init(android.security.keystore.KeyGenParameterSpec.Builder(
+            alias,
+            android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT
+        ).setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+         .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+         .setRandomizedEncryptionRequired(true).build())
+        return gen.generateKey()
     }
 }
