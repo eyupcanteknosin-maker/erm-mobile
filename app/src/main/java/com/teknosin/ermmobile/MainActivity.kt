@@ -54,7 +54,7 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.BLACK
 
         val root = FrameLayout(this)
-        updater = AppUpdater(this, 1)
+        updater = AppUpdater(this, packageManager.getPackageInfo(packageName, 0).versionCode)
         webView = WebView(this)
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
