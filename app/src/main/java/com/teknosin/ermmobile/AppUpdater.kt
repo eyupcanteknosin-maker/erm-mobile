@@ -13,6 +13,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
+import java.io.IOException
 
 class AppUpdater(private val activity: Activity, private val installedVersion: Int) {
     private val executor = Executors.newSingleThreadExecutor()
@@ -27,6 +28,7 @@ class AppUpdater(private val activity: Activity, private val installedVersion: I
                 c.readTimeout = 12000
                 c.setRequestProperty("Accept", "application/vnd.github+json")
                 c.setRequestProperty("User-Agent", "ERM-Mobile")
+                if (c.responseCode !in 200..299) throw IOException("GitHub HTTP " + c.responseCode)
                 val release = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
                 c.disconnect()
                 val tag = release.optString("tag_name").removePrefix("v")
@@ -48,10 +50,10 @@ class AppUpdater(private val activity: Activity, private val installedVersion: I
                             .show()
                     } else if (manual) Toast.makeText(activity, "Uygulama güncel.", Toast.LENGTH_LONG).show()
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 activity.runOnUiThread {
                     onChecking(false)
-                    if (manual) Toast.makeText(activity, "Güncelleme kontrol edilemedi.", Toast.LENGTH_LONG).show()
+                    if (manual) Toast.makeText(activity, "Güncelleme kontrol edilemedi: " + (e.message ?: "Bağlantı hatası"), Toast.LENGTH_LONG).show()
                 }
             }
         }
